@@ -1557,6 +1557,46 @@ function getManualQikinkInfo(
    RESEND MERCHANT EMAIL
 ========================================================= */
 
+/* Payment details for the merchant email, so refunds can be issued in Razorpay. */
+async function buildPaymentBlock(legacyId) {
+  let rows;
+  try {
+    const order = (await shopifyGraphQL(
+      `query Payment($id: ID!) {
+        order(id: $id) {
+          tags
+          displayFinancialStatus
+          totalPriceSet { shopMoney { amount } }
+        }
+      }`,
+      { id: 'gid://shopify/Order/' + legacyId }
+    )).order;
+    const tags = order.tags || [];
+    const paymentTag = tags.find(tag => tag.startsWith('rzp-pay_'));
+    const prepaid = Boolean(paymentTag) || tags.includes('animesense-prepaid');
+    const type = prepaid
+      ? 'PREPAID (Razorpay)'
+      : tags.includes('animesense-cod') || order.displayFinancialStatus === 'PENDING'
+        ? 'CASH ON DELIVERY'
+        : 'PAID ONLINE (check the order in Shopify)';
+    rows = [
+      ['Payment type', type],
+      ['Order total', 'Rs. ' + order.totalPriceSet.shopMoney.amount],
+      ['Razorpay payment ID', paymentTag ? paymentTag.slice(4) : 'None'],
+      ['Refund', prepaid
+        ? 'Issue manually in Razorpay after cancelling'
+        : type === 'CASH ON DELIVERY' ? 'Nothing to refund' : 'Check before refunding']
+    ];
+  } catch (error) {
+    console.error('PAYMENT DETAILS ERROR:', error.message);
+    rows = [['Payment type', 'Could not be read. Check the order in Shopify before refunding.']];
+  }
+  return '<div style="max-width:600px;margin:16px auto;padding:16px;border:2px solid #7c3aed;background:#fff;color:#111;font-family:Arial,sans-serif">' +
+    rows.map(([label, value]) => `<p style="margin:6px 0"><strong>${label}:</strong> ${escapeHtml(value)}</p>`).join('') +
+    '</div>';
+}
+
+
 async function sendCancellationEmail(
   shopifyOrder,
   customerId
@@ -1835,6 +1875,11 @@ async function sendCancellationEmail(
   /* --------------------------------------------------
      EMAIL HTML
   -------------------------------------------------- */
+
+  const paymentBlock = await buildPaymentBlock(
+    shopifyOrder.legacyResourceId
+  );
+
 
   const html = `
 <!DOCTYPE html>
@@ -2427,8 +2472,7 @@ async function sendCancellationEmail(
           subject:
             subject,
 
-          html:
-            html
+          html: html.replace(/<body[^>]*>/, body => body + paymentBlock)
 
         },
         {
