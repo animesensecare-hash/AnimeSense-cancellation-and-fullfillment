@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 
 const FREE_SHIPPING_FROM = 1499;
-const SHIPPING_FEE = 35;
+const SHIPPING_FEE = 50;
 const STATES = {
   'andhra pradesh':'AP','arunachal pradesh':'AR','assam':'AS','bihar':'BR','chhattisgarh':'CG','goa':'GA',
   'gujarat':'GJ','haryana':'HR','himachal pradesh':'HP','jharkhand':'JH','karnataka':'KA','kerala':'KL',
