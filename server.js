@@ -1219,124 +1219,28 @@ async function cancelShopifyOrder(
 function verifyAppProxySignature(
   req
 ) {
+  const provided = String(req.query.signature || '');
 
-  console.log(
-    'APP PROXY: VERIFYING SIGNATURE'
-  );
+  const message = Object.keys(req.query)
+    .filter(key => key !== 'signature')
+    .sort()
+    .map(key => `${key}=${[].concat(req.query[key]).join(',')}`)
+    .join('');
 
+  const secrets = [
+    process.env.SHOPIFY_API_SECRET,
+    process.env.SHOPIFY_CLIENT_SECRET
+  ].map(value => String(value || '').trim()).filter(Boolean);
 
-  try {
+  const valid = secrets.some(secret => {
+    const digest = crypto.createHmac('sha256', secret).update(message).digest('hex');
+    return provided.length === digest.length &&
+      crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(digest));
+  });
 
-    const signature =
-      req.query.signature;
+  console.log('APP PROXY VERIFICATION RESULT:', valid);
 
-
-    if (
-      !signature
-    ) {
-
-      console.log(
-        'APP PROXY: SIGNATURE MISSING'
-      );
-
-      return false;
-
-    }
-
-
-    if (
-      !APP_PROXY_SECRET
-    ) {
-
-      console.log(
-        'APP PROXY: SECRET MISSING'
-      );
-
-      return false;
-
-    }
-
-
-    const params = [];
-
-
-    Object.keys(
-      req.query
-    )
-      .filter(function (key) {
-
-        return key !== 'signature';
-
-      })
-      .sort()
-      .forEach(function (key) {
-
-        params.push(
-          `${key}=${req.query[key]}`
-        );
-
-      });
-
-
-    const message =
-      params.join('');
-
-
-    const digest =
-      crypto
-        .createHmac(
-          'sha256',
-          APP_PROXY_SECRET
-        )
-        .update(message)
-        .digest('hex');
-
-
-    const provided =
-      safeString(signature);
-
-
-    const validLength =
-      provided.length ===
-      digest.length;
-
-
-    const valid =
-      validLength &&
-      crypto.timingSafeEqual(
-        Buffer.from(provided),
-        Buffer.from(digest)
-      );
-
-
-    console.log(
-      'APP PROXY: SIGNATURE VERIFIED'
-    );
-
-
-    console.log(
-      'APP PROXY VERIFICATION RESULT:',
-      valid
-    );
-
-
-    return valid;
-
-  } catch (error) {
-
-    console.error(
-      'APP PROXY SIGNATURE ERROR:',
-      error &&
-      error.message
-        ? error.message
-        : error
-    );
-
-
-    return false;
-
-  }
-
+  return valid;
 }
 
 
@@ -2735,7 +2639,9 @@ app.get(
         true,
 
       message:
-        'AnimeSense App Proxy is working.'
+        'AnimeSense App Proxy is working.',
+      signatureValid:
+        verifyAppProxySignature(req)
 
     });
 
@@ -2812,7 +2718,7 @@ app.post(
         );
 
 
-        return res.status(401).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -2847,7 +2753,7 @@ app.post(
         !customerId
       ) {
 
-        return res.status(401).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -2897,7 +2803,7 @@ app.post(
         !orderId
       ) {
 
-        return res.status(400).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -2929,7 +2835,7 @@ app.post(
         !customer
       ) {
 
-        return res.status(404).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -2994,7 +2900,7 @@ app.post(
         !requestedOrder
       ) {
 
-        return res.status(404).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -3050,7 +2956,7 @@ app.post(
         requestedOrder.cancelledAt
       ) {
 
-        return res.status(400).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -3114,7 +3020,7 @@ app.post(
         alreadyRequested
       ) {
 
-        return res.status(400).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -3131,7 +3037,7 @@ app.post(
         alreadyApproved
       ) {
 
-        return res.status(400).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -3148,7 +3054,7 @@ app.post(
         alreadyRejected
       ) {
 
-        return res.status(400).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -3187,7 +3093,7 @@ app.post(
         'FULFILLED'
       ) {
 
-        return res.status(400).json({
+        return res.status(200).json({
 
           ok:
             false,
@@ -3346,7 +3252,7 @@ app.post(
       );
 
 
-      return res.status(500).json({
+      return res.status(200).json({
 
         ok:
           false,
@@ -4190,6 +4096,11 @@ app.get(
   async function (req, res) {
 
     try {
+      const adminPassword = process.env.ADMIN_PASSWORD || '';
+      if (!adminPassword || req.get('x-admin-password') !== adminPassword) {
+        return res.status(401).json({ ok: false, error: 'Admin password required.' });
+      }
+
 
       const customerId =
         req.query.customer_id;
@@ -4355,6 +4266,15 @@ app.post(
 
   }
 );
+
+
+require('./checkout')({
+  app,
+  shopifyGraphQL,
+  verifyAppProxySignature,
+  axios,
+  env: process.env
+});
 
 
 /* =========================================================
