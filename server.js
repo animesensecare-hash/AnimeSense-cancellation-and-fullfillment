@@ -100,7 +100,7 @@ const APP_PROXY_SECRET =
 const ANIMESENSE_BACKEND_URL =
   (
     process.env.ANIMESENSE_BACKEND_URL ||
-    'https://animesense-backend.onrender.com'
+    'https://animesense-cancellation-and-fullfillment.onrender.com'
   ).replace(/\/+$/, '');
 
 
