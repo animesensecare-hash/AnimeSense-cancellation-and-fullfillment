@@ -4,6 +4,8 @@ const crypto = require('crypto');
 
 const FREE_SHIPPING_FROM = 1499;
 const SHIPPING_FEE = 50;
+const PREPAID_OFF_PERCENT = 7.5; // instant discount on online payments, not on shipping
+const PREPAID_METHODS = ['upi', 'card', 'wallet', 'netbanking'];
 const STATES = {
   'andhra pradesh':'AP','arunachal pradesh':'AR','assam':'AS','bihar':'BR','chhattisgarh':'CG','goa':'GA',
   'gujarat':'GJ','haryana':'HR','himachal pradesh':'HP','jharkhand':'JH','karnataka':'KA','kerala':'KL',
@@ -63,7 +65,7 @@ module.exports = function registerCheckout({ app, shopifyGraphQL, verifyAppProxy
     return input;
   }
 
-  async function calculate(input) {
+  async function calculate(input, prepaid) {
     const query = `mutation Calc($input: DraftOrderInput!) {
       draftOrderCalculate(input: $input) {
         calculatedDraftOrder {
@@ -86,9 +88,18 @@ module.exports = function registerCheckout({ app, shopifyGraphQL, verifyAppProxy
       title: shipping ? 'Standard Shipping' : 'Free Shipping',
       priceWithCurrency: { amount: shipping.toFixed(2), currencyCode: 'INR' }
     };
+    if (prepaid) {
+      input.appliedDiscount = { title: 'Prepaid 7.5% off', valueType: 'PERCENTAGE', value: PREPAID_OFF_PERCENT };
+    }
     const final = await run(input);
+    const payable = money(final.subtotalPriceSet);
+    // Never charge an amount that doesn't match the promised discount.
+    if (prepaid && Math.abs(payable - net * (1 - PREPAID_OFF_PERCENT / 100)) > 1) {
+      console.error('PREPAID DISCOUNT MISMATCH:', net, payable);
+      throw fail('The prepaid discount could not be applied with this cart. Please contact support.');
+    }
     const subtotal = first.lineItems.reduce((s, l) => s + money(l.originalUnitPriceSet) * l.quantity, 0);
-    return { subtotal, discount: Math.max(0, +(subtotal - net).toFixed(2)), shipping, total: money(final.totalPriceSet) };
+    return { subtotal, discount: Math.max(0, +(subtotal - (prepaid ? payable : net)).toFixed(2)), shipping, total: money(final.totalPriceSet) };
   }
 
   async function createOrder(input, { paymentPending, tags, note }) {
@@ -138,7 +149,9 @@ module.exports = function registerCheckout({ app, shopifyGraphQL, verifyAppProxy
     });
   }
 
-  route('/validate', async (body, customerId) => ({ checkout: await calculate(buildInput(body, customerId)) }));
+  route('/validate', async (body, customerId) => ({
+    checkout: await calculate(buildInput(body, customerId), PREPAID_METHODS.includes(body.paymentMethod))
+  }));
 
   route('/cod', async (body, customerId) => {
     const input = buildInput(body, customerId);
@@ -149,7 +162,7 @@ module.exports = function registerCheckout({ app, shopifyGraphQL, verifyAppProxy
 
   route('/prepaid/create', async (body, customerId) => {
     if (!keyId || !keySecret) throw fail('Online payment is not set up yet. Please choose Cash on Delivery.');
-    const checkout = await calculate(buildInput(body, customerId));
+    const checkout = await calculate(buildInput(body, customerId), true);
     const order = await razorpay('post', '/orders', {
       amount: Math.round(checkout.total * 100), currency: 'INR', receipt: 'as_' + Date.now()
     });
@@ -174,7 +187,7 @@ module.exports = function registerCheckout({ app, shopifyGraphQL, verifyAppProxy
         if (payment.order_id !== orderId) throw fail('Payment verification failed.');
         state.paymentCaptured = true; // money may be held from here on
         const input = buildInput(body, customerId);
-        const checkout = await calculate(input);
+        const checkout = await calculate(input, true);
         if (payment.amount !== Math.round(checkout.total * 100)) throw fail('Payment amount does not match the cart. Please contact support.');
         if (payment.status === 'authorized') {
           payment = await razorpay('post', `/payments/${paymentId}/capture`, { amount: payment.amount, currency: 'INR' });
