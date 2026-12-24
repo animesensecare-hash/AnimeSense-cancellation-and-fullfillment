@@ -17,6 +17,39 @@ app.use(
 
 app.use(express.json());
 
+/*
+  Shopify's app proxy passes our GET requests but was refusing POSTs.
+  The theme gets a short-lived signed session through the proxy (GET),
+  then sends the POST straight to this server with it.
+*/
+const sessionSign = data => crypto
+  .createHmac('sha256', String(process.env.SHOPIFY_CLIENT_SECRET || process.env.SHOPIFY_API_SECRET || '').trim())
+  .update('session:' + data)
+  .digest('hex');
+
+app.get('/apps/animesense/session', function (req, res) {
+  res.set('Cache-Control', 'no-store');
+  if (!verifyAppProxySignature(req)) {
+    return res.json({ success: false });
+  }
+  const id = /^\d+$/.test(req.query.logged_in_customer_id || '') ? req.query.logged_in_customer_id : '';
+  const data = id + '.' + (Date.now() + 15 * 60 * 1000);
+  res.json({ success: true, session: data + '.' + sessionSign(data) });
+});
+
+app.use(function (req, res, next) {
+  const [id, expires, signature] = String(req.query.session || '').split('.');
+  if (req.method === 'POST' && signature && Number(expires) > Date.now()) {
+    const expected = sessionSign(id + '.' + expires);
+    if (signature.length === expected.length &&
+        crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+      req.sessionVerified = true;
+      Object.defineProperty(req, 'query', { value: { logged_in_customer_id: id }, writable: true });
+    }
+  }
+  next();
+});
+
 
 /* =========================================================
    BASIC CONFIG
@@ -1219,6 +1252,8 @@ async function cancelShopifyOrder(
 function verifyAppProxySignature(
   req
 ) {
+  if (req.sessionVerified) return true;
+
   const provided = String(req.query.signature || '');
 
   const message = Object.keys(req.query)
