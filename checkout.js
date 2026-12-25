@@ -66,6 +66,8 @@ module.exports = function registerCheckout({ app, shopifyGraphQL, verifyAppProxy
   }
 
   async function calculate(input, prepaid) {
+    // A coupon never stacks with the prepaid offer.
+    prepaid = prepaid && !(input.discountCodes || []).length;
     const query = `mutation Calc($input: DraftOrderInput!) {
       draftOrderCalculate(input: $input) {
         calculatedDraftOrder {
